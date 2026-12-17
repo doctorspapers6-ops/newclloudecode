@@ -17,3 +17,11 @@ PowerShell commands (run inside your project folder):
   git push origin main
 
 Note: EAMS requester-form field matching and access from Streamlit Cloud still need a live test. The actual EAMS form labels were not verified from a screenshot, and EAMS may restrict automated/cloud access.
+
+
+TROUBLESHOOTING UPDATE
+- Chromium launch now uses container-safe flags (--no-sandbox, --disable-dev-shm-usage, etc.).
+- EAMS requester navigation has up to 3 attempts and a 90-second navigation timeout.
+- Browser disconnects and cleanup errors are recorded in Streamlit run notes.
+- If the browser still exits, check Streamlit Cloud logs for memory/OOM or Chromium dependency errors.
+- This does not bypass EAMS access controls, CAPTCHA, authentication, or IP restrictions.

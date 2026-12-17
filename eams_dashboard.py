@@ -740,13 +740,55 @@ async def fill_requester_form(page, requester):
 async def execute(tasks, n_tabs, sync_cases, run, requester):
     ensure_playwright_browser()
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
-        ctx = await browser.new_context()
+        # Streamlit Cloud/container environments: reduce Chromium shared-memory,
+        # sandbox and GPU-related crashes. Keep browser/context alive until all workers finish.
+        browser = await p.chromium.launch(
+            headless=True,
+            args=[
+                "--no-sandbox",
+                "--disable-setuid-sandbox",
+                "--disable-dev-shm-usage",
+                "--disable-gpu",
+                "--disable-extensions",
+                "--no-zygote",
+            ],
+        )
+        browser.on("disconnected", lambda: run.notes.append(
+            "Chromium browser process disconnected unexpectedly."
+        ))
+        ctx = await browser.new_context(
+            viewport={"width": 1365, "height": 900},
+            ignore_https_errors=False,
+        )
         base = await ctx.new_page()
-        base.set_default_timeout(20000)
+        base.set_default_timeout(30000)
+        base.set_default_navigation_timeout(90000)
 
         try:
-            await fill_requester_form(base, requester)
+            # First navigation retry handles transient DNS/TLS/remote-server delays.
+            last_nav_error = None
+            for attempt in range(1, 4):
+                try:
+                    await fill_requester_form(base, requester)
+                    last_nav_error = None
+                    break
+                except Exception as nav_exc:
+                    last_nav_error = nav_exc
+                    if (not browser.is_connected()) or base.is_closed():
+                        raise RuntimeError(
+                            "Chromium navigation ke dauran browser/page band ho gaya. "
+                            "Streamlit Cloud logs mein Chromium crash ya memory issue check karein. "
+                            f"Original error: {nav_exc}"
+                        ) from nav_exc
+                    if attempt < 3:
+                        run.notes.append(
+                            f"EAMS page navigation retry {attempt}/3: {nav_exc}"
+                        )
+                        await asyncio.sleep(attempt * 2)
+            if last_nav_error is not None:
+                raise RuntimeError(
+                    f"EAMS requester page 3 attempts ke baad open nahi hua: {last_nav_error}"
+                ) from last_nav_error
             await ensure_lien_tab(base)
 
             pages = await open_workers(ctx, base, n_tabs, run.notes)
@@ -774,7 +816,11 @@ async def execute(tasks, n_tabs, sync_cases, run, requester):
                         pass
             run.tick("Mukammal")
         finally:
-            await browser.close()
+            try:
+                if browser.is_connected():
+                    await browser.close()
+            except Exception as close_exc:
+                run.notes.append(f"Browser cleanup warning: {close_exc}")
 
 # ---------------- Input helpers (Excel + manual) ----------------
 def clean_cell(v):
